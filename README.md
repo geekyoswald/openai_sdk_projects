@@ -2,7 +2,7 @@
 
 This project is a **demonstration SDR (Sales Development Rep) workflow** built with the **[OpenAI Agents SDK](https://github.com/openai/openai-agents-python)** (`openai-agents`). A single user **brief** (natural language) is turned into **three alternative email bodies**, **quality-checked with structured output**, optionally **revised**, then **handed off** to an agent that **writes a subject**, **converts to HTML**, and **sends via SendGrid**.
 
-The orchestration — multiple specialist agents exposed as **tools**, **structured review**, **handoffs**, optional **input guardrails**, **workflow tracing**, **Telegram step updates**, and a **FastAPI webhook** — lives mainly in `pipeline.py`, `telegram_util.py`, and `webhook_app.py`. The entrypoint `run.py` loads environment variables, sets `USER_MESSAGE`, and prints JSON.
+The orchestration — multiple specialist agents exposed as **tools**, **structured review**, **handoffs**, optional **input guardrails**, **workflow tracing**, **Telegram step updates**, and a **FastAPI webhook** — lives mainly in `pipeline.py`, `telegram_util.py`, and `webhook_app.py`. The entrypoint `run.py` loads environment variables, takes your request as an argument, and prints JSON.
 
 **→ Local install, `.env`, and running on your laptop:** **[SETUP_LOCAL.md](SETUP_LOCAL.md)**
 
@@ -46,10 +46,10 @@ Optional **before drafting**: with **`Sales Manager (input screened)`**, an **in
 | `pipeline.py` | Builds all agents, tools, handoffs, guardrail; exports `run_sdr_pipeline`. |
 | `telegram_util.py` | `send_telegram_message`, `log_step`, per-run `steps` context (`bind_steps_list` / `steps_reset`). |
 | `webhook_app.py` | FastAPI `POST /telegramwebhook` → `run_sdr_pipeline`. |
-| `run.py` | `load_dotenv`, sets `USER_MESSAGE` (natural language), calls `run_sdr_pipeline`, prints JSON. |
+| `run.py` | `load_dotenv`, takes a natural-language request as its argument, calls `run_sdr_pipeline`, prints JSON. |
 | `SETUP_LOCAL.md` | **Local** setup, `.env`, scripts, optional Telegram dev server. |
 | `setup_and_run_local.sh` | Local / macOS: venv + deps + `run.py` (no `apt` / `sudo`). |
-| `setup_and_run_aws.sh` | Ubuntu / EC2: `apt` venv if needed, then **`uvicorn`** (Telegram webhook). `./setup_and_run_aws.sh cli` runs **`run.py`**. |
+| `setup_and_run_aws.sh` | Ubuntu / EC2: `apt` venv if needed, then **`uvicorn`** (Telegram webhook). `./setup_and_run_aws.sh cli "..."` runs **`run.py`**. |
 | `setup_and_run.sh` | Alias for **`setup_and_run_local.sh`** (backward compatible). |
 | `requirements.txt` | `openai`, `openai-agents`, `sendgrid`, `python-dotenv`, `pydantic`, `requests`, `fastapi`, `uvicorn`. |
 | `.env.example` | Template for API keys and SendGrid / Telegram variables. |
@@ -126,7 +126,7 @@ sequenceDiagram
 
 ## Step-by-step execution
 
-1. **`run.py`** calls `run_sdr_pipeline(USER_MESSAGE)` with natural language (contains recipient + instructions).
+1. **`run.py`** calls `run_sdr_pipeline(message)` with your argument (contains recipient + instructions).
 2. **`_input_parser_agent()`** + **`Runner.run`** produce **`ParsedInput`**; invalid/missing email short-circuits with error **steps** / Telegram line.
 3. **`build_agents(recipient_email=...)`** validates `OPENAI_API_KEY` and `DEEPSEEK_API_KEY`, constructs DeepSeek client + `OpenAIChatCompletionsModel` for the three drafters, wires `gpt-4o-mini` agents for orchestration, review, subject, HTML, and the Email Manager.
 4. **`trace(WORKFLOW_TRACE_NAME or "Automated SDR")`** wraps the run for observability (see [Tracing](#tracing)).
@@ -134,7 +134,7 @@ sequenceDiagram
 6. The **Sales Manager** model executes a **tool loop**: it may call `sales_agent1`, `sales_agent2`, `sales_agent3` (each runs a full sub-agent run and returns text), then chooses a winner and calls `review_draft_email` (structured **`DraftReview`**).
 7. When satisfied, the model performs a **handoff** to **Email Manager** (SDK `handoffs=[emailer]`).
 8. **Email Manager** calls **`subject_writer`**, **`html_converter`**, then **`send_html_email`** with the final subject and HTML body to the **parsed** recipient (or env fallback).
-9. **`run_sdr_pipeline`** returns **`recipient_email`**, **`steps`**, **`final_output`** (via `_out()`), **`last_agent`**.
+9. **`run_sdr_pipeline`** returns **`recipient_email`**, **`steps`**, **`final_output`** (via `_out()`), **`email_sent`**, **`last_agent`**.
 
 ---
 
@@ -189,6 +189,12 @@ flowchart TD
 
 ---
 
+## Webhook security
+
+The webhook only runs the pipeline for requests that carry `TELEGRAM_WEBHOOK_SECRET` (registered with Telegram through `setWebhook`) and come from a chat listed in `TELEGRAM_ALLOWED_CHAT_IDS`. Both are required.
+
+---
+
 ## Tracing
 
 `run_sdr_pipeline` wraps execution in:
@@ -207,7 +213,7 @@ This aligns with the Agents SDK tracing helpers so you can correlate runs in sup
 Default **`run.py`** uses the Sales Manager **without** the name guardrail. To enable it:
 
 ```python
-result = await run_sdr_pipeline(USER_MESSAGE, use_name_guardrail=True)
+result = await run_sdr_pipeline(message, use_name_guardrail=True)
 ```
 
 When the guardrail trips, behavior follows the SDK’s guardrail semantics for blocked input (no normal completion through the Sales Manager).

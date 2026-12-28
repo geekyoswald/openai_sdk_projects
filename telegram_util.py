@@ -233,7 +233,7 @@ def send_telegram_message(text: str, *, chat_id: int | str | None = None) -> Non
             hint_txt,
         )
     except requests.RequestException as ex:
-        log.error("sendMessage network error: %s", ex)
+        log.error("sendMessage network error: %s", redact_telegram_url_for_log(str(ex)))
     except Exception as ex:
         log.exception("sendMessage unexpected error: %s", ex)
 

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 
 # Always load .env next to this file (uvicorn cwd is often not the project dir).
 load_dotenv(Path(__file__).resolve().parent / ".env", override=True)
@@ -19,6 +21,23 @@ log = logging.getLogger("complai_sdr.webhook")
 # Drop backlog so restarts don't replay every queued Telegram update at once.
 _MAX_SEEN_UPDATE_IDS = 8192
 _processed_update_ids: set[int] = set()
+
+
+def _webhook_secret() -> str:
+    """Shared secret Telegram sends back on every update; empty if unset or malformed."""
+    from telegram_util import normalize_env_value
+
+    secret = normalize_env_value(os.environ.get("TELEGRAM_WEBHOOK_SECRET"))
+    return secret if re.fullmatch(r"[A-Za-z0-9_-]{1,256}", secret) else ""
+
+
+def _allowed_chat_ids() -> set[int]:
+    """Chats that may run the pipeline (comma-separated ``TELEGRAM_ALLOWED_CHAT_IDS``)."""
+    from telegram_util import normalize_env_value
+
+    raw = normalize_env_value(os.environ.get("TELEGRAM_ALLOWED_CHAT_IDS"))
+    parts = (p.strip() for p in raw.split(","))
+    return {int(p) for p in parts if re.fullmatch(r"-?[0-9]+", p)}
 
 
 def _drop_pending_telegram_updates() -> None:
@@ -49,17 +68,25 @@ def _drop_pending_telegram_updates() -> None:
         )
         return
 
+    secret = _webhook_secret()
+    if not secret:
+        log.error(
+            "setWebhook skipped: TELEGRAM_WEBHOOK_SECRET is missing or invalid "
+            "(1-256 characters: A-Z, a-z, 0-9, _ or -)."
+        )
+        return
+
     api = f"https://api.telegram.org/bot{token}/setWebhook"
     try:
-        r = requests.get(
+        r = requests.post(
             api,
-            params={"url": hook_url, "drop_pending_updates": True},
+            data={"url": hook_url, "drop_pending_updates": True, "secret_token": secret},
             timeout=20,
         )
     except requests.RequestException as ex:
         log.error(
             "setWebhook request failed: %s (target_url=%s)",
-            ex,
+            redact_telegram_url_for_log(str(ex)),
             redact_telegram_url_for_log(hook_url),
         )
         return
@@ -99,6 +126,10 @@ async def lifespan(_app: FastAPI):
 
     configure_complai_logging()
     log.info("Application starting (env loaded from %s)", Path(__file__).resolve().parent / ".env")
+    if not _webhook_secret():
+        log.error("TELEGRAM_WEBHOOK_SECRET is not set: every webhook request will be rejected.")
+    if not _allowed_chat_ids():
+        log.error("TELEGRAM_ALLOWED_CHAT_IDS is not set: no chat can run the pipeline.")
     await asyncio.to_thread(_drop_pending_telegram_updates)
     yield
 
@@ -125,6 +156,12 @@ def _telegram_sender_chat_id(msg: object) -> int | None:
 
 @app.post("/telegramwebhook")
 async def telegram_webhook(req: Request) -> dict[str, bool]:
+    secret = _webhook_secret()
+    given = req.headers.get("X-Telegram-Bot-Api-Secret-Token", "")
+    if not secret or not hmac.compare_digest(given.encode(), secret.encode()):
+        log.warning("webhook: rejected request with missing or wrong secret token")
+        raise HTTPException(status_code=403)
+
     try:
         body: dict = await req.json()
     except Exception as ex:
@@ -154,6 +191,10 @@ async def telegram_webhook(req: Request) -> dict[str, bool]:
             )
         else:
             log.debug("webhook update_id=%s: empty update (no message text)", uid)
+        return {"ok": True}
+
+    if sender_chat_id not in _allowed_chat_ids():
+        log.warning("webhook: ignored message from chat_id=%s (not allowed)", sender_chat_id)
         return {"ok": True}
 
     from pipeline import run_sdr_pipeline

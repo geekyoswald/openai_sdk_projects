@@ -1,24 +1,27 @@
 import asyncio
 import json
+import sys
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent / ".env", override=True)
 
-# Natural-language request: parser extracts recipient_email + brief for the SDR chain.
-USER_MESSAGE = (
-    "Send an email to geekyoswald@gmail.com about our AI tool for startups working toward SOC2 readiness."
-)
+USAGE = 'Usage: python run.py "Send an email to someone@example.com about our SOC2 readiness tool."'
 
 
 async def main():
+    # Natural-language request: parser extracts recipient_email + brief for the SDR chain.
+    message = " ".join(sys.argv[1:]).strip()
+    if not message:
+        sys.exit(USAGE)
+
     from telegram_util import configure_complai_logging
 
     configure_complai_logging()
     from pipeline import run_sdr_pipeline
 
-    result = await run_sdr_pipeline(USER_MESSAGE)
+    result = await run_sdr_pipeline(message)
     print(json.dumps(result, indent=2, default=str))
 
 

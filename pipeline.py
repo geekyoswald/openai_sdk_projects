@@ -141,8 +141,9 @@ def _sales_manager_max_turns() -> int:
 class DemoRunHooks(RunHooks):
     """Live step lines for Telegram/console via ``log_step`` (tool start/end)."""
 
-    def __init__(self) -> None:
+    def __init__(self, send_state: dict[str, bool]) -> None:
         self._pending_revise = False
+        self._send_state = send_state
 
     async def on_tool_start(
         self,
@@ -186,7 +187,11 @@ class DemoRunHooks(RunHooks):
                 await _log("🧪 Reviewer evaluated draft (parse error)")
             return
         if name == "send_html_email":
-            await _log("✅ Email sent successfully")
+            # on_tool_end also fires when the tool failed, so trust only the flag.
+            if self._send_state["sent"]:
+                await _log("✅ Email sent successfully")
+            else:
+                await _log("❌ Email could not be sent")
 
 
 def _input_parser_agent() -> Agent[Any]:
@@ -210,7 +215,10 @@ async def _review_tool_output_async(output: RunResult) -> str:
     return str(_review_tool_output(output))
 
 
-def build_agents(recipient_email: str | None = None) -> tuple[Agent, Agent]:
+def build_agents(
+    recipient_email: str | None = None,
+    send_state: dict[str, bool] | None = None,
+) -> tuple[Agent, Agent]:
     if not (os.environ.get("OPENAI_API_KEY") or "").strip():
         log.error("build_agents aborted: OPENAI_API_KEY is missing or blank")
         raise RuntimeError("OPENAI_API_KEY is required")
@@ -313,6 +321,8 @@ def build_agents(recipient_email: str | None = None) -> tuple[Agent, Agent]:
         sg = sendgrid.SendGridAPIClient(api_key=key)
         mail = Mail(Email(from_addr), To(to_addr), subject, Content("text/html", html_body)).get()
         sg.client.mail.send.post(request_body=mail)
+        if send_state is not None:
+            send_state["sent"] = True
         return {"status": "success"}
 
     subj = Agent(
@@ -449,9 +459,10 @@ async def run_sdr_pipeline(
 
             brief = (p.brief or "").strip() or "Send a professional ComplAI cold email per the user request."
 
-            sm, careful = build_agents(recipient_email=recipient)
+            send_state = {"sent": False}
+            sm, careful = build_agents(recipient_email=recipient, send_state=send_state)
             agent = careful if use_name_guardrail else sm
-            hooks = DemoRunHooks()
+            hooks = DemoRunHooks(send_state)
             max_turns = _sales_manager_max_turns()
             try:
                 result = await Runner.run(agent, brief, hooks=hooks, max_turns=max_turns)
@@ -469,16 +480,21 @@ async def run_sdr_pipeline(
                     "recipient_email": recipient,
                     "steps": steps,
                     "final_output": None,
+                    "email_sent": send_state["sent"],
                     "last_agent": getattr(agent, "name", "Sales Manager"),
                     "error": "max_turns_exceeded",
                 }
 
-        await _log("🎉 Workflow completed successfully!")
+        if send_state["sent"]:
+            await _log("🎉 Workflow completed successfully!")
+        else:
+            await _log("⚠️ Workflow finished, but no email was sent")
 
         return {
             "recipient_email": recipient,
             "steps": steps,
             "final_output": _out(result.final_output),
+            "email_sent": send_state["sent"],
             "last_agent": result.last_agent.name,
         }
     finally:
