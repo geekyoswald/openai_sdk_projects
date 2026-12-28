@@ -1,220 +1,177 @@
-# ComplAI SDR — Multi-agent cold email automation
+# AI sales assistant
 
-This project is a **demonstration SDR (Sales Development Rep) workflow** built with the **[OpenAI Agents SDK](https://github.com/openai/openai-agents-python)** (`openai-agents`). A single user **brief** (natural language) is turned into **three alternative email bodies**, **quality-checked with structured output**, optionally **revised**, then **handed off** to an agent that **writes a subject**, **converts to HTML**, and **sends via SendGrid**.
+An AI sales assistant built with the [OpenAI Agents SDK](https://github.com/openai/openai-agents-python).
+You describe an email in plain English, and a small team of agents writes it, reviews it and sends it.
 
-The orchestration — multiple specialist agents exposed as **tools**, **structured review**, **handoffs**, optional **input guardrails**, **workflow tracing**, **Telegram step updates**, and a **FastAPI webhook** — lives mainly in `pipeline.py`, `telegram_util.py`, and `webhook_app.py`. The entrypoint `run.py` loads environment variables, sets `USER_MESSAGE`, and prints JSON.
-
-**→ Local install, `.env`, and running on your laptop:** **[SETUP_LOCAL.md](SETUP_LOCAL.md)**
-
----
-
-## Table of contents
-
-1. [What happens (end-to-end)](#what-happens-end-to-end)
-2. [Repository layout](#repository-layout)
-3. [Agents and automation graph](#agents-and-automation-graph)
-4. [Step-by-step execution](#step-by-step-execution)
-5. [Decision graphs](#decision-graphs)
-6. [Models and APIs](#models-and-apis)
-7. [Tracing](#tracing)
-8. [Invoking the guardrail variant from code](#invoking-the-guardrail-variant-from-code)
-9. [Summary](#summary)
-
----
-
-## What happens (end-to-end)
-
-| Phase | Who | What |
-|--------|-----|------|
-| **0. Parse** | **Input parser** (`ParsedInput`) | `run.py` passes one **natural-language** string. The parser extracts **`recipient_email`** + **`brief`** (strict email validation afterward). |
-| **1. SDR input** | Sales Manager (orchestrator) | Receives **`brief`** only (not the raw NL). Optional guardrail still applies to this brief. |
-| **2. Drafting** | Sales Manager (orchestrator) | Calls three **tool-wrapped** drafter agents in parallel conceptually (the model chooses call order). Each returns **body only**, no subject. |
-| **3. Selection & review** | Sales Manager + **Email draft reviewer** (as tool) | Manager picks draft 1–3, calls `review_draft_email`, which returns **`DraftReview`**: `accept: bool` + `feedback: str`. |
-| **4. Revision loop** | Sales Manager (instructed) | If `accept` is false, manager may revise and re-review **up to ~two rounds** (soft limit in instructions), then proceed per judgment. |
-| **5. Handoff** | Sales Manager → **Email Manager** | On success path, manager **hands off** so the Email Manager receives the winning body. |
-| **6. Send path** | Email Manager | Uses `subject_writer` → `html_converter` → **`send_html_email`** (SendGrid). |
-| **7. Output** | `run_sdr_pipeline` | Returns JSON: **`recipient_email`**, **`steps`**, `final_output`, `last_agent`. Parsing errors add **`❌ Could not find a valid email…`** to `steps` (and Telegram if configured). |
-
-Optional **before drafting**: with **`Sales Manager (input screened)`**, an **input guardrail** runs the **Sender identity check** on the **`brief`** (not the raw NL containing the email); if a **sender-identity name** is present, the guardrail **trips** (`tripwire_triggered`).
-
----
-
-## Repository layout
-
-| File | Role |
-|------|------|
-| `pipeline.py` | Builds all agents, tools, handoffs, guardrail; exports `run_sdr_pipeline`. |
-| `telegram_util.py` | `send_telegram_message`, `log_step`, per-run `steps` context (`bind_steps_list` / `steps_reset`). |
-| `webhook_app.py` | FastAPI `POST /telegramwebhook` → `run_sdr_pipeline`. |
-| `run.py` | `load_dotenv`, sets `USER_MESSAGE` (natural language), calls `run_sdr_pipeline`, prints JSON. |
-| `SETUP_LOCAL.md` | **Local** setup, `.env`, scripts, optional Telegram dev server. |
-| `setup_and_run_local.sh` | Local / macOS: venv + deps + `run.py` (no `apt` / `sudo`). |
-| `setup_and_run_aws.sh` | Ubuntu / EC2: `apt` venv if needed, then **`uvicorn`** (Telegram webhook). `./setup_and_run_aws.sh cli` runs **`run.py`**. |
-| `setup_and_run.sh` | Alias for **`setup_and_run_local.sh`** (backward compatible). |
-| `requirements.txt` | `openai`, `openai-agents`, `sendgrid`, `python-dotenv`, `pydantic`, `requests`, `fastapi`, `uvicorn`. |
-| `.env.example` | Template for API keys and SendGrid / Telegram variables. |
-
----
-
-## Agents and automation graph
-
-The **top-level runnable agent** is either:
-
-- **`sales_manager`** — same graph, **no** input guardrail (default in `run_sdr_pipeline(..., use_name_guardrail=False)`).
-- **`careful`** — **same tools and handoffs**, but with **`input_guardrails=[guardrail_against_name]`** (`use_name_guardrail=True`).
-
-Entry agents use distinct names in traces: **`Sales Manager`** (default) vs **`Sales Manager (input screened)`** when the guardrail is enabled. After a successful handoff, **last_agent** is typically **Email Manager**.
-
-### High-level agent relations (tools & handoffs)
-
-```mermaid
-flowchart TB
-    subgraph Entry["Entry (pick one in code)"]
-        SM["Sales Manager<br/>gpt-4o-mini<br/>no input guardrail"]
-        CARE["Sales Manager (input screened)<br/>gpt-4o-mini<br/>same tools + handoffs"]
-    end
-
-    subgraph Guard["Runs first only for careful"]
-        GR["input_guardrail<br/>→ Sender identity check"]
-    end
-
-    subgraph SM_Tools["Sales Manager tool loop"]
-        T1["sales_agent1<br/>professional tone · DeepSeek"]
-        T2["sales_agent2<br/>engaging tone · DeepSeek"]
-        T3["sales_agent3<br/>concise tone · DeepSeek"]
-        RV["review_draft_email<br/>(Email draft reviewer → DraftReview)"]
-    end
-
-    subgraph EmailBranch["After handoff"]
-        EM["Email Manager<br/>gpt-4o-mini"]
-        SUB["subject_writer<br/>(tool agent)"]
-        HTML["html_converter<br/>(tool agent)"]
-        SEND["send_html_email<br/>(Python function_tool)"]
-    end
-
-    SM --> SM_Tools
-    CARE --> GR
-    GR -->|tripwire false| SM_Tools
-    SM_Tools -->|handoff| EM
-    EM --> SUB --> HTML --> SEND
+```
+"Send an email to jane@acme.com about our helpdesk for online shops, friendly tone"
 ```
 
-### Guardrail subgraph (only when `use_name_guardrail=True`)
+Quillport is a made-up helpdesk product that the emails are about.
+
+## How it works
+
+```mermaid
+flowchart TD
+    U(["📱 You in Telegram"])
+    DOCS[("📁 Google Drive folder<br/>or knowledge/ folder")]
+    KB[("📚 Knowledge base<br/>chunks + embeddings")]
+    DOCS -- "checked every minute<br/>only changed passages re-embedded" --> KB
+
+    U --> RT{"Message router<br/>question or email?"}
+    RT -- question --> QA["📚 Knowledge assistant<br/>searches the documents"]
+    KB -.-> QA
+    QA --> ANS(["💬 Answer + source file"])
+
+    RT -- email --> P["🧠 Request parser · gpt-4o-mini<br/>recipient · sign-off · brief"]
+    P --> V{"Valid email?<br/>(plain code)"}
+    V -- no --> X1(["❌ Stop: no valid email"])
+    V -- yes --> G{"🛡️ Guardrail · gpt-4.1-mini<br/>signing as a real person?"}
+    G -- "yes, e.g. Satya Nadella" --> X2(["🛑 Blocked, nothing sent"])
+    G -- "no, e.g. Head of Sales" --> SM
+
+    subgraph SALES["Sales manager · gpt-4.1-mini (orchestrator, calls agents as tools)"]
+        SM["📋 Read the style in the brief<br/><i>no style given → call all three writers</i>"]
+        SM -- formal --> F["✍️ Formal writer"]
+        SM -- "funny / friendly" --> FR["✍️ Friendly writer"]
+        SM -- short --> S["✍️ Short writer"]
+        F & FR & S --> PICK["🏆 Pick the best draft"]
+        PICK --> R{"🧪 Reviewer · gpt-4.1-mini<br/>checks every claim against the documents"}
+        R -- "no (1st review)" --> RW["🔁 Same writer rewrites<br/>using the feedback"]
+        RW --> R
+    end
+
+    KB -. "facts for the writers,<br/>sources for the reviewer" .-> SALES
+    R -- "yes (2nd review always approves)" --> H
+
+    subgraph EMAIL["Email agent · gpt-4o-mini (after handoff)"]
+        H["🤝 Handoff"] --> SUB["Subject writer"]
+        H --> HTML["HTML formatter"]
+        SUB & HTML --> FE["FinalEmail {subject, html_body}"]
+    end
+
+    FE --> C{"Is it a FinalEmail?<br/>(plain code)"}
+    C -- no --> X3(["⚠️ Stop: no final email"])
+    C -- yes --> D["📝 Draft shown in Telegram<br/><b>nothing is sent yet</b>"]
+    D --> HU{"👤 Your decision<br/>(buttons or typing)"}
+    HU -- "✅ Send / go" --> SG["📤 SendGrid sends the email<br/>(plain code, once)"]
+    HU -- "✏️ Change + your feedback" --> RWF(["↩️ Back to the sales manager<br/>with your feedback, then a new draft"])
+    HU -- "❌ Cancel" --> X4(["Nothing sent"])
+    SG --> DONE(["✅ Email in the inbox"])
+
+    classDef stop fill:#fde2e2,stroke:#d9534f,color:#000
+    classDef code fill:#e8f0fe,stroke:#4a7bd0,color:#000
+    classDef writer fill:#e6f4ea,stroke:#34a853,color:#000
+    classDef human fill:#fff4d6,stroke:#d9a400,color:#000
+    class X1,X2,X3,X4 stop
+    class RWF human
+    class V,C,SG code
+    class F,FR,S,RW writer
+    class D,HU human
+```
+
+**Colours:** 🟩 writer agents (DeepSeek) · 🟦 plain Python code · 🟨 you approve · 🟥 where a run stops. Every ✍️ 🏆 🧪 📤 step is also posted to Telegram as it happens.
+
+### How a Telegram message reaches the code
 
 ```mermaid
 sequenceDiagram
-    participant User as User brief
-    participant Runner as Agents Runner
-    participant GR as guardrail_against_name
-    participant NC as Sender identity check
-    participant SM as Sales Manager
+    participant You as 📱 You
+    participant TG as Telegram
+    participant NG as ngrok
+    participant S as server.py (FastAPI)
+    participant AI as Agents (draft_email)
+    participant SG as SendGrid
 
-    User->>Runner: message
-    Runner->>GR: input_guardrail (before Sales Manager)
-    GR->>NC: classify message (name as sender identity?)
-    NC-->>GR: NameCheckOutput
-    alt is_name_in_message == true
-        GR-->>Runner: tripwire_triggered = true
-        Note over Runner: Run stops / guardrail path (SDK behavior)
-    else is_name_in_message == false
-        GR-->>Runner: tripwire_triggered = false
-        Runner->>SM: continue with normal tool + handoff flow
-    end
+    Note over S,TG: On startup: setWebhook(ngrok URL + /telegramwebhook)
+    You->>TG: "Email jane@acme.com about..."
+    TG->>NG: POST /telegramwebhook
+    NG->>S: forwards to localhost:8000
+    S->>S: your chat? duplicate?
+    S-->>TG: 200 OK right away
+    S->>AI: handle_message(text) in the background
+    AI-->>TG: progress via sendMessage (📚 ✍️ 🏆 🧪 ...)
+    AI-->>You: 📝 draft + Send / Change / Cancel (nothing sent yet)
+    You->>TG: tap ✅ Send
+    TG->>NG: POST callback_query
+    NG->>S: forwards
+    S->>SG: send_email(subject, html), only now
+    SG-->>You: 📧 email delivered
 ```
 
----
+- **RAG over your documents**: documents in `knowledge/` (or a Google Drive folder) are split into passages and embedded. Writers get the passages that match the brief, the reviewer checks every claim against them, and you can ask questions in Telegram. Add, edit or delete a document and the bot announces it and uses the new version from then on.
+- **Human in the loop**: the agents only make a draft. It is shown in Telegram with Send / Change / Cancel buttons. Only your approval sends the email. While a draft waits, feedback rewrites it, and you can still ask questions or chat without losing the draft.
+- **Agents as tools**: the sales manager calls the writers and the reviewer like functions and gets their answers back. Each tool posts a progress line ("✍️ Friendly writer is drafting…").
+- **Models**: `gpt-4.1-mini` for the sales manager and guardrail (they make decisions), `gpt-4o-mini` for the simple agents, DeepSeek for the writers.
+- **Sign-off**: "sign it as Head of Sales" ends the email with that. With no sender given it signs as "The Quillport team", so no `[Your name]` placeholders.
+- **Writer choice**: the sales manager reads the style in the brief (formal, funny, short...) and calls only the matching writer, or all three if no style is given.
+- **Handoff**: once a draft is approved, the sales manager passes control to the email agent.
+- **Structured output**: the parser and reviewer return Pydantic models instead of free text.
+- **Agents write, code sends**: the email agent only returns the subject and HTML. `pipeline.py` sends it once, to the address the parser found, so an LLM can never send twice or to someone else.
+- **Step limit**: `max_turns` stops the run if the agents loop.
+- **Guardrail (always on)**: before the sales manager starts, a checker blocks requests to send as a named real person. Job titles like "Head of Sales" are allowed.
+- **Bot commands**: `/start` help, `/docs` list the documents, `/sync` check for new documents now.
+- **Progress**: every step is printed and, if set up, sent to your Telegram chat. Only that chat can use the bot.
+- **Tracing**: each run shows up in the OpenAI Traces dashboard as "Automated SDR".
 
-## Step-by-step execution
+## Project layout
 
-1. **`run.py`** calls `run_sdr_pipeline(USER_MESSAGE)` with natural language (contains recipient + instructions).
-2. **`_input_parser_agent()`** + **`Runner.run`** produce **`ParsedInput`**; invalid/missing email short-circuits with error **steps** / Telegram line.
-3. **`build_agents(recipient_email=...)`** validates `OPENAI_API_KEY` and `DEEPSEEK_API_KEY`, constructs DeepSeek client + `OpenAIChatCompletionsModel` for the three drafters, wires `gpt-4o-mini` agents for orchestration, review, subject, HTML, and the Email Manager.
-4. **`trace(WORKFLOW_TRACE_NAME or "Automated SDR")`** wraps the run for observability (see [Tracing](#tracing)).
-5. **`Runner.run(agent, brief, hooks=DemoRunHooks)`** runs the chosen entry agent; hooks drive **`log_step`** / Telegram live lines.
-6. The **Sales Manager** model executes a **tool loop**: it may call `sales_agent1`, `sales_agent2`, `sales_agent3` (each runs a full sub-agent run and returns text), then chooses a winner and calls `review_draft_email` (structured **`DraftReview`**).
-7. When satisfied, the model performs a **handoff** to **Email Manager** (SDK `handoffs=[emailer]`).
-8. **Email Manager** calls **`subject_writer`**, **`html_converter`**, then **`send_html_email`** with the final subject and HTML body to the **parsed** recipient (or env fallback).
-9. **`run_sdr_pipeline`** returns **`recipient_email`**, **`steps`**, **`final_output`** (via `_out()`), **`last_agent`**.
-
----
-
-## Decision graphs
-
-### Sales Manager: draft → review → handoff
-
-Instructions in code tell the manager: get three drafts, pick best, call review; if `accept`, hand off to Email Manager; if not, revise/re-review up to about two rounds, then hand off if appropriate. The **exact branch count** is **model-decided** within those instructions.
-
-```mermaid
-flowchart TD
-    A["Start: user brief"] --> B["Call sales_agent1, sales_agent2, sales_agent3<br/>(order chosen by model)"]
-    B --> C["Pick winning draft 1–3 + rationale"]
-    C --> D["Call review_draft_email"]
-    D --> E{"DraftReview.accept?"}
-    E -->|true| F["Hand off to Email Manager<br/>transfer_to_email_manager"]
-    E -->|false| G["Revise / pick again<br/>(≤ ~2 review rounds per instructions)"]
-    G --> D
-    G -.->|when acceptable| F
-    F --> H["Email Manager pipeline"]
+```
+run.py                  send one email from the terminal
+server.py               Telegram bot server (FastAPI)
+notebooks/
+  walkthrough.ipynb     runs each agent on its own, step by step
+sdr/
+  pipeline.py           runs the whole flow
+  parser_agent.py       request parser
+  sales_manager.py      sales manager + guardrail
+  writer_agents.py      the three writers
+  reviewer_agent.py     reviewer + review_draft tool
+  email_agent.py        subject line + HTML
+  config.py             settings and models
+  sendgrid_client.py    sends the email
+  telegram.py           progress messages + Telegram API
+setup.sh                create .venv and install packages
+start_server.sh         start the bot server
 ```
 
-### Email Manager: subject → HTML → SendGrid
+## Setup
 
-```mermaid
-flowchart LR
-    A["Winning plain-text body"] --> B["subject_writer"]
-    B --> C["html_converter"]
-    C --> D["send_html_email"]
-    D --> E["SendGrid API"]
+```bash
+./setup.sh
 ```
 
-### Input guardrail decision (optional entry)
+Then fill in `.env`:
 
-```mermaid
-flowchart TD
-    A["User message"] --> B["Sender identity check<br/>is_name_in_message?"]
-    B -->|true| C["tripwire_triggered<br/>guardrail blocks / fails path"]
-    B -->|false| D["Proceed to Sales Manager tools + handoff"]
+| Key | Where to get it |
+|---|---|
+| `OPENAI_API_KEY` | platform.openai.com → API keys |
+| `DEEPSEEK_API_KEY` | platform.deepseek.com → API keys |
+| `SENDGRID_API_KEY` | SendGrid → Settings → API Keys |
+| `SENDGRID_FROM_EMAIL` | an address verified in SendGrid → Settings → Sender Authentication |
+
+## Run from the terminal
+
+```bash
+.venv/bin/python run.py "Send an email to you@example.com about our helpdesk"
 ```
 
----
+## Step-by-step notebook
 
-## Models and APIs
+`notebooks/walkthrough.ipynb` runs each agent separately (parser, writers, reviewer, guardrail,
+subject/HTML), shows how the agents are connected, then does a full run and prints every tool call
+and handoff in order. Only the last step sends a real email.
 
-| Component | Model / backend | Notes |
-|-----------|-----------------|--------|
-| **Drafters** (`sales_agent1`–`3`) | `deepseek-chat` via `AsyncOpenAI(base_url=https://api.deepseek.com/v1)` and `OpenAIChatCompletionsModel` | Three **ComplAI drafter** roles: professional, engaging, and concise tone. **Same DeepSeek model**, different system instructions. |
-| **Sales Manager**, **Email Manager**, **Email draft reviewer**, **Sender identity check**, **Subject line writer**, **HTML body formatter**, **Input parser** | `gpt-4o-mini` (OpenAI API, `OPENAI_API_KEY`) | Orchestration, structured outputs, guardrail, subject, HTML. |
-| **Outbound mail** | SendGrid REST API | `send_html_email` builds `Mail` with HTML content. |
-| **Telegram** (optional) | Bot HTTP API | `send_telegram_message` in `telegram_util.py`. On **`webhook_app`** startup, **`TELEGRAM_WEBHOOK_URL`** + token trigger **`setWebhook`** with **`drop_pending_updates`** so restarts don’t process a queued flood. **`update_id`** dedup skips retry duplicates. |
-
----
-
-## Tracing
-
-`run_sdr_pipeline` wraps execution in:
-
-```python
-with trace(name):  # name from WORKFLOW_TRACE_NAME or "Automated SDR"
-    ...
+```bash
+.venv/bin/jupyter notebook notebooks/walkthrough.ipynb
 ```
 
-This aligns with the Agents SDK tracing helpers so you can correlate runs in supported tracing setups.
+## Run the Telegram bot
 
----
+1. Create a bot with @BotFather and put the token in `TELEGRAM_BOT_TOKEN`.
+2. Expose port 8000 to the internet: `ngrok http 8000`.
+3. Set `TELEGRAM_WEBHOOK_URL=https://<ngrok-address>/telegramwebhook`.
+4. Start the server: `./start_server.sh`.
+5. Message your bot.
 
-## Invoking the guardrail variant from code
-
-Default **`run.py`** uses the Sales Manager **without** the name guardrail. To enable it:
-
-```python
-result = await run_sdr_pipeline(USER_MESSAGE, use_name_guardrail=True)
-```
-
-When the guardrail trips, behavior follows the SDK’s guardrail semantics for blocked input (no normal completion through the Sales Manager).
-
----
-
-## Summary
-
-- **Automation style:** one **orchestrator** agent with **sub-agents as tools**, a **structured reviewer tool**, **handoff** to a **sender** agent, optional **input guardrail**, **tracing**, and optional **Telegram** step streaming via **`log_step`**.
-- **Deliverable:** a real email sent through **SendGrid** from a single natural-language request — useful as a learning/demo baseline; production use would add approvers, suppression lists, rate limits, and stronger deliverability/compliance controls.
+The server registers the webhook with Telegram when it starts, so restart it whenever the ngrok address changes.

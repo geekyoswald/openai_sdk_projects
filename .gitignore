@@ -1,13 +1,9 @@
 .env
-.webhook.pid
-logs/
 .venv/
-venv/
 __pycache__/
 *.pyc
-.pytest_cache/
-.mypy_cache/
 .DS_Store
-*.egg-info/
-dist/
-build/
+n8n-ai-workflows/
+pending_draft.json
+knowledge/drive/
+drive-key.json

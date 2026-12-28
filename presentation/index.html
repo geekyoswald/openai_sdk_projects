@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Quillport AI sales team: how it works</title>
+<style>
+  :root { --ink:#1b2430; --muted:#5b6675; --line:#d9dee5; --accent:#2b6cb0; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: -apple-system, "Segoe UI", Helvetica, Arial, sans-serif; color:var(--ink); background:#f6f8fa; height:100vh; display:flex; flex-direction:column; }
+  header { padding:14px 28px 6px; display:flex; align-items:baseline; gap:16px; }
+  h1 { margin:0; font-size:24px; }
+  .count { color:var(--muted); font-size:14px; margin-left:auto; }
+  .say { padding:0 28px 8px; color:var(--muted); font-size:16px; max-width:1200px; }
+  main { flex:1; min-height:0; margin:0 20px; background:#fff; border:1px solid var(--line); border-radius:10px; overflow:auto; display:flex; align-items:center; justify-content:center; padding:12px; }
+  main svg { width:100% !important; height:100% !important; max-width:none !important; }
+  footer { padding:10px 28px; display:flex; gap:10px; align-items:center; color:var(--muted); font-size:13px; }
+  button { font:inherit; border:1px solid var(--line); background:#fff; padding:6px 14px; border-radius:6px; cursor:pointer; }
+  button:hover { border-color:var(--accent); color:var(--accent); }
+  .dots { margin-left:auto; display:flex; gap:8px; }
+  .dot { width:10px; height:10px; border-radius:50%; background:var(--line); cursor:pointer; }
+  .dot.on { background:var(--accent); }
+</style>
+</head>
+<body>
+<header><h1 id="title"></h1><span class="count" id="count"></span></header>
+<div class="say" id="say"></div>
+<main id="stage"></main>
+<footer>
+  <button onclick="go(-1)">← Back</button><button onclick="go(1)">Next →</button>
+  <span>Arrow keys also work. Zoom the browser (Cmd +) to enlarge a diagram.</span>
+  <div class="dots" id="dots"></div>
+</footer>
+
+<script src="mermaid.min.js"></script>
+<script>
+const slides = [
+{ title: "The big picture",
+  say: "Telegram is the interface. A small server receives each message, the agents do the work, and a human approves before anything is sent.",
+  code: `flowchart LR
+  U(["📱 You in<br/>Telegram"]) --> S["🖥️ Server<br/>FastAPI + ngrok"]
+  S --> A["🤖 AI agents<br/>OpenAI Agents SDK"]
+  D[("📁 Google Drive<br/>company documents")] -- "synced every minute" --> K[("📚 Knowledge base<br/>passages + embeddings")]
+  K <--> A
+  A --> DR["📝 Draft shown<br/>in Telegram"]
+  DR --> H{"👤 You decide"}
+  H -- "✅ Send" --> SG["📤 SendGrid"] --> IN(["📧 Inbox"])
+  H -- "✏️ Change + feedback" --> A
+  H -- "❌ Cancel" --> X(["Nothing sent"])
+  classDef human fill:#fff4d6,stroke:#d9a400,color:#000
+  classDef code fill:#e8f0fe,stroke:#4a7bd0,color:#000
+  classDef stop fill:#fde2e2,stroke:#d9534f,color:#000
+  class H,DR human
+  class S,SG code
+  class X stop` },
+
+{ title: "Adding a document: Drive to searchable passages",
+  say: "Drive is the single source of truth. Add, edit or delete a file and the bot notices, re-processes only what changed, and tells you in Telegram. No restart, no code change.",
+  code: `flowchart LR
+  DR[("📁 Drive folder<br/>you add, edit<br/>or delete a file")] --> SY["🔄 Sync check<br/>every minute<br/>or /sync"]
+  SY --> CH["✂️ Split into passages<br/>by heading"]
+  CH --> EM["🔢 Embed each passage<br/>text-embedding-3-small"]
+  EM --> IX[("📚 Index<br/>only changed passages<br/>are re-embedded")]
+  SY --> TG(["📱 Telegram announces<br/>New · Updated · Removed"])
+  classDef code fill:#e8f0fe,stroke:#4a7bd0,color:#000
+  class SY,CH,EM code` },
+
+{ title: "Asking a question: retrieval and answer",
+  say: "Retrieval is plain code, not something the model decides. The question finds the closest passages, and the answer uses only those. If nothing matches, it says so instead of guessing.",
+  code: `flowchart LR
+  Q(["❓ Your question"]) --> QE["🔢 Embed<br/>the question"]
+  QE --> SR["🔍 Closest passages<br/>cosine similarity"]
+  IX[("📚 Index")] -.-> SR
+  SR --> NW["🕒 Newer document wins<br/>if two cover<br/>the same fact"]
+  NW --> AN{"Anything<br/>relevant?"}
+  AN -- yes --> OK(["💬 Short answer,<br/>from the passages only"])
+  AN -- no --> NO(["💬 I don't have that<br/>in the documents"])
+  classDef code fill:#e8f0fe,stroke:#4a7bd0,color:#000
+  classDef stop fill:#fde2e2,stroke:#d9534f,color:#000
+  class QE,SR,NW code
+  class NO stop` },
+
+{ title: "Writing the email: writers, manager and reviewer",
+  say: "The sales manager is an orchestrator that calls the writers and the reviewer as tools. The reviewer fact-checks the draft against the documents and can reject once.",
+  code: `flowchart LR
+  U(["📱 Your<br/>request"]) --> P["🧠 Parser<br/>recipient · sign-off<br/>· brief"]
+  P --> V{"Valid<br/>address?"}
+  V -- no --> X1(["❌ Stop"])
+  V -- yes --> G{"🛡️ Guardrail<br/>signing as a<br/>real person?"}
+  G -- yes --> X2(["🛑 Blocked"])
+  G -- "no, e.g. Head of Sales" --> SM
+  subgraph SALES["Sales manager (calls agents as tools)"]
+    direction LR
+    SM["📋 Reads the style<br/>in the brief"] --> F["✍️ Formal writer"]
+    SM --> FR["✍️ Friendly writer"]
+    SM --> S["✍️ Short writer"]
+    F & FR & S --> PK["🏆 Picks the<br/>best draft"]
+    PK --> R{"🧪 Reviewer<br/>claims vs documents<br/>+ messaging rules"}
+    R -- "rejects (once at most)" --> RW["🔁 Rewrite with<br/>the feedback"]
+    RW --> R
+  end
+  KB[("📚 Knowledge<br/>base")] -. "facts" .-> SALES
+  R -- approved --> OUT(["➡️ To your approval"])
+  classDef stop fill:#fde2e2,stroke:#d9534f,color:#000
+  classDef code fill:#e8f0fe,stroke:#4a7bd0,color:#000
+  classDef writer fill:#e6f4ea,stroke:#34a853,color:#000
+  class X1,X2 stop
+  class V code
+  class F,FR,S,RW writer` },
+
+{ title: "Human in the loop: nothing is sent without you",
+  say: "The agents only make a draft. You see it in Telegram with three buttons. Only your tap sends it, exactly once, through plain code and not through an AI.",
+  code: `flowchart LR
+  OUT(["✅ Reviewer<br/>approved"]) --> EA["📧 Email agent<br/>subject + HTML"]
+  EA --> D["📝 Draft shown in Telegram<br/><b>nothing sent yet</b>"]
+  D --> HU{"👤 Your decision"}
+  HU -- "✅ Send" --> SG["📤 SendGrid sends<br/>once, plain code"] --> DONE(["📧 Email in<br/>the inbox"])
+  HU -- "✏️ Change + feedback" --> RWF["↩️ Back to the<br/>sales manager"] --> D
+  HU -- "❌ Cancel" --> X(["Nothing sent"])
+  classDef stop fill:#fde2e2,stroke:#d9534f,color:#000
+  classDef code fill:#e8f0fe,stroke:#4a7bd0,color:#000
+  classDef human fill:#fff4d6,stroke:#d9a400,color:#000
+  class X stop
+  class SG code
+  class D,HU,RWF human` },
+
+{ title: "How a Telegram message reaches the code",
+  say: "Telegram calls our public ngrok address, ngrok forwards it to the local server, and the server answers at once and works in the background. The email is only sent when you tap Send.",
+  code: `sequenceDiagram
+  participant You as 📱 You
+  participant TG as Telegram
+  participant NG as ngrok
+  participant S as Server (FastAPI)
+  participant AI as Agents
+  participant SG as SendGrid
+  Note over S,TG: On startup: register the ngrok URL as the webhook
+  You->>TG: "Email jane@acme.com about..."
+  TG->>NG: POST /telegramwebhook
+  NG->>S: forwards to localhost:8000
+  S->>S: your chat? duplicate?
+  S-->>TG: 200 OK right away
+  S->>AI: handle the message in the background
+  AI-->>TG: progress lines (writing, picking, reviewing)
+  AI-->>You: 📝 draft + Send / Change / Cancel
+  You->>TG: tap Send
+  TG->>NG: POST callback_query
+  NG->>S: forwards
+  S->>SG: send the email, only now
+  SG-->>You: 📧 delivered` }
+];
+
+mermaid.initialize({ startOnLoad:false, securityLevel:"loose", theme:"base",
+  themeVariables:{ fontSize:"22px", fontFamily:"-apple-system, Segoe UI, Helvetica, Arial, sans-serif" },
+  flowchart:{ useMaxWidth:false, htmlLabels:true, curve:"basis" }, sequence:{ useMaxWidth:false, mirrorActors:false } });
+
+let cur = 0, n = 0;
+const dots = document.getElementById("dots");
+slides.forEach((_, i) => { const d = document.createElement("span"); d.className = "dot"; d.onclick = () => show(i); dots.appendChild(d); });
+
+async function show(i) {
+  cur = (i + slides.length) % slides.length;
+  const s = slides[cur];
+  document.getElementById("title").textContent = s.title;
+  document.getElementById("say").textContent = s.say;
+  document.getElementById("count").textContent = (cur + 1) + " / " + slides.length;
+  [...dots.children].forEach((d, k) => d.classList.toggle("on", k === cur));
+  const stage = document.getElementById("stage");
+  try {
+    const { svg } = await mermaid.render("g" + (++n), s.code);
+    stage.innerHTML = svg;
+  } catch (e) { stage.textContent = "Diagram error: " + e.message; }
+  history.replaceState(null, "", "#" + (cur + 1));
+}
+function go(d) { show(cur + d); }
+document.addEventListener("keydown", e => { if (e.key === "ArrowRight" || e.key === " ") go(1); if (e.key === "ArrowLeft") go(-1); });
+show((parseInt(location.hash.slice(1)) || 1) - 1);
+</script>
+</body>
+</html>

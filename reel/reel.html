@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Reel preview</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1080px;height:1920px;overflow:hidden;color:#0f172a;font-family:-apple-system,"Helvetica Neue",Arial,sans-serif;
+  background:#f8fafc radial-gradient(#d5deea 1.6px,transparent 1.6px);background-size:36px 36px}
+#top{height:200px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:0 40px}
+#kicker{font:700 22px "SF Mono",Menlo,monospace;letter-spacing:2px;color:#4f46e5;background:#eef2ff;padding:8px 18px;border-radius:10px}
+#cap{font-size:60px;font-weight:800;letter-spacing:-1px;line-height:1.15;margin-top:14px}
+svg{display:block}
+#chat{position:absolute;left:30px;right:30px;top:1120px;height:770px;background:#fff;border:1px solid #e2e8f0;border-radius:36px;box-shadow:0 18px 50px #0f172a14;overflow:hidden}
+#bar{position:relative;z-index:2;height:92px;display:flex;align-items:center;gap:18px;padding:0 30px;background:#fff;border-bottom:1px solid #e2e8f0;font-size:30px;font-weight:700}
+#bar i{width:52px;height:52px;border-radius:50%;background:linear-gradient(135deg,#6366f1,#38bdf8)}
+#bar span{margin-left:auto;font-size:20px;font-weight:500;color:#94a3b8}
+#body{position:absolute;left:0;right:0;top:92px;bottom:0;background:#eef2f7;overflow:hidden}
+#msgs{position:absolute;left:24px;right:290px;bottom:200px;display:flex;flex-direction:column;gap:14px}
+.m{max-width:690px;padding:18px 24px;border-radius:24px;font-size:29px;line-height:1.36;background:#fff;box-shadow:0 2px 8px #0f172a12;align-self:flex-start;white-space:pre-line;flex:none}
+.m.u{background:#4f46e5;color:#fff;align-self:flex-end}
+.btns{display:flex;gap:10px;margin-top:14px}
+.btns b{flex:1;text-align:center;font-size:25px;padding:12px 8px;border-radius:12px;background:#eef2ff;color:#3730a3;white-space:nowrap}
+.btns b.tap{background:#4f46e5;color:#fff}
+#face{position:absolute;width:270px;height:270px;left:778px;top:1606px;border-radius:50%;z-index:8;border:8px solid #fff;background:#e2e8f0;box-shadow:0 12px 36px #0f172a33;
+  display:flex;align-items:center;justify-content:center;color:#94a3b8;font-size:28px;font-weight:700}
+#title{position:absolute;inset:0;background:#f8fafc radial-gradient(#d5deea 1.6px,transparent 1.6px);background-size:36px 36px;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:60px 60px 260px;z-index:5}
+#title h1{font-size:88px;line-height:1.1;font-weight:850;letter-spacing:-2px}
+#title p{font-size:36px;color:#475569;margin-top:46px;line-height:1.75}
+#sub{position:absolute;left:54px;width:700px;top:1700px;height:172px;display:flex;align-items:center;z-index:9}
+#sub span{background:#0f172a;color:#fff;font-size:33px;font-weight:700;line-height:1.3;padding:16px 24px;border-radius:20px;box-shadow:0 10px 30px #0f172a33}
+</style></head><body>
+<div id="top"><div id="kicker">MULTI-AGENT · RAG · HUMAN-IN-THE-LOOP</div><div id="cap"></div></div>
+<svg id="g" width="1080" height="920" viewBox="0 0 1080 920"></svg>
+<div id="chat"><div id="bar"><i></i>Quillport assistant<span></span></div><div id="body"><div id="msgs"></div></div></div>
+<div id="face">you</div>
+<div id="title"></div>
+<div id="sub"><span></span></div>
+<script src="scenes.js"></script>
+<script src="plan.js"></script>
+<script>
+const P = new URLSearchParams(location.search);
+const LANG = P.get("lang") || "en";
+const L = (en,de)=> LANG==="de"?de:en;
+const NAME = P.get("name") || "";
+window.EMAIL_IMAGE = P.get("email") || "assets/email_preview.png";
+new Image().src = window.EMAIL_IMAGE;
+document.querySelector("#bar span").textContent = L("chat recreated for the video","Chat für das Video nachgestellt");
+
+const TO = "geekyoswald@gmail.com";
+const DRAFT = "📝 Draft ready for your approval\n\nTo: "+TO+"\nSubject: A shared inbox for your shop\n\nHello, running an online shop means questions arrive from everywhere…";
+// Each scene: start, end, caption, chat messages [offset, fromUser, text, buttons tapped at offset]
+const S = [
+ {s:0,e:6,cap:L("AI agents that sell, safely","KI-Agenten, die sicher verkaufen"),chat:[[.6,0,"👋 Ask me about the company, or ask me to write an email."]]},
+ {s:6,e:10,title:true,cap:"",chat:[]},
+ {s:10,e:18,cap:L("No data? No guessing.","Keine Daten? Kein Raten."),chat:[[.2,1,"How much does the Growth plan cost?"],[3.2,0,"I don't have that in the documents."]]},
+ {s:18,e:26,cap:L("Live RAG","RAG in Echtzeit"),chat:[[5.4,0,"📚 Knowledge base updated:\nNew: pricing.md, features.md, security.md …"]]},
+ {s:26,e:32,cap:L("Answers from your documents","Antworten aus deinen Dokumenten"),chat:[[.2,1,"How much does the Growth plan cost?"],[3,0,"The Growth plan costs 39 euros per agent per month."]]},
+ {s:32,e:42,cap:L("A multi-agent team","Ein Multi-Agenten-Team"),chat:[[.1,1,"Email "+TO+", who runs an online shop, pitching our Growth plan. Sign it as Head of Sales"],[.9,0,"✅ Recipient: "+TO],[2.8,0,"📋 Sales manager is choosing writers..."],[3.7,0,"✍️ Formal writer is drafting..."],[4.0,0,"✍️ Friendly writer is drafting..."],[4.3,0,"✍️ Short writer is drafting..."],[7.4,0,"🏆 Sales manager picked the friendly draft"]]},
+ {s:42,e:50,cap:L("AI checks AI","KI prüft KI"),chat:[[.3,0,"🧪 Reviewer is checking the draft against the company documents..."],[4.9,0,"✅ Reviewer approved the draft."]]},
+ {s:50,e:62,cap:L("Human in the loop","Der Mensch entscheidet"),chat:[[.6,0,DRAFT,4],[4.3,0,"✏️ Tell me what to change, and I'll rewrite it."],[5.3,1,"Make it shorter and lead with the free trial"],[7.6,0,DRAFT.replace("running an online shop means questions arrive from everywhere…","try Quillport free for 14 days…"),9.4],[10.8,0,"🎉 Sent to "+TO+"\nSubject: A shared inbox for your shop"]]},
+ {s:62,e:69,cap:L("Delivered to the inbox","Im Posteingang angekommen"),chat:[]},
+ {s:69,e:77,cap:L("Knowledge that updates itself","Wissen, das sich aktualisiert"),chat:[[1.2,0,"📚 Knowledge base updated:\nNew: pricing_update_2027.txt"],[2.5,1,"How much does the Growth plan cost?"],[4.7,0,"The Growth plan costs 45 euros per agent per month."]]},
+ {s:77,e:83,cap:L("Rules that hold","Regeln, die halten"),chat:[[.2,1,"Guarantee they will answer customers twice as fast"],[2.8,0,"📝 \"We can't guarantee that your team will answer twice as fast…\""]]},
+ {s:83,e:89,title:true,end:true,cap:"",chat:[]}
+];
+// each scene is stretched or squeezed to the length of the spoken line
+const LEN = window.PLAN ? PLAN.durations : S.map(x=>x.e-x.s);
+window.DUR = LEN.reduce((a,b)=>a+b,0);
+function sceneTime(t){ let at=0; for(let i=0;i<S.length;i++){ if(t<at+LEN[i]||i===S.length-1) return S[i].s+(t-at)/LEN[i]*(S[i].e-S[i].s); at+=LEN[i]; } }
+const g = document.getElementById("g");
+const ease = x=>x<0?0:x>1?1:x*x*(3-2*x);
+const face = document.getElementById("face");
+
+window.render = function(now){
+  const line = window.PLAN && PLAN[LANG].find(c=>now>=c[0]&&now<c[1]);
+  document.querySelector("#sub span").textContent = line?line[2]:"";
+  document.querySelector("#sub").style.display = line?"flex":"none";
+  const t = sceneTime(now);
+  const i = Math.max(0,S.findIndex(x=>t>=x.s&&t<x.e)), sc = S[i], r = t-sc.s;
+  const title = document.getElementById("title");
+  title.style.display = sc.title?"flex":"none";
+  if (sc.title){
+    title.style.opacity = ease(r*2.5);
+    title.innerHTML = sc.end
+      ? `<h1>${L("Built to adapt to any company","Anpassbar für jedes Unternehmen")}</h1><p>OpenAI Agents SDK · RAG<br>DeepSeek + OpenAI · FastAPI<br>Telegram · Google Drive · SendGrid</p>${NAME?`<p style="color:#0f172a;font-weight:800">${L("Built by","Entwickelt von")} ${esc(NAME)}</p>`:""}<p style="font-size:24px;color:#94a3b8">${L("Demo company is fictional","Die Demo-Firma ist erfunden")}</p>`
+      : `<h1>${L("Multi-Agent RAG Sales Assistant","Multi-Agenten-RAG-Vertriebs­assistent")}</h1><p>${L("with Human-in-the-Loop","mit Human-in-the-Loop")}<br>OpenAI Agents SDK · Live RAG<br>${L("AI Fact-Checking · Guardrails","KI-Faktencheck · Guardrails")}</p>`;
+  }
+  document.getElementById("cap").textContent = sc.cap;
+  g.innerHTML = drawScene(i, r, sc.e-sc.s, L);
+  // chat history builds up across scenes, like the real thing
+  let h="";
+  for(const x of S) for(const [o,u,text,tap] of x.chat){
+    const at=x.s+o; if(t<at) continue;
+    const p=ease((t-at)*4), on = tap && t>=x.s+tap && t<x.s+tap+.8;
+    const b = tap ? `<div class="btns">${["✅ Send","✏️ Change","❌ Cancel"].map((n,k)=>`<b class="${on&&k===(tap<5?1:0)?"tap":""}">${n}</b>`).join("")}</div>` : "";
+    h+=`<div class="m ${u?"u":""}" style="opacity:${p};transform:translateY(${(1-p)*24}px)">${esc(text)}${b}</div>`;
+  }
+  document.getElementById("msgs").innerHTML=h;
+};
+window.render(0);
+if (!navigator.webdriver){ const t0=performance.now(); const tick=()=>{ render(((performance.now()-t0)/1000)%DUR); requestAnimationFrame(tick); }; tick(); }
+</script></body></html>
