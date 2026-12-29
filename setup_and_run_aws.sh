@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # EC2 / Ubuntu: venv + deps, then webhook in background (terminal returns).
 # Foreground: ./setup_and_run_aws.sh foreground   |  Stop: ./stop_webhook_aws.sh
-# CLI once: ./setup_and_run_aws.sh cli
+# CLI once: ./setup_and_run_aws.sh cli "Send an email to someone@example.com about ..."
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -50,7 +50,7 @@ python -m pip install --upgrade pip
 pip install -r requirements.txt
 
 if [[ "${1:-}" == "cli" ]]; then
-  exec python run.py
+  exec python run.py "${@:2}"
 fi
 
 WH="${WEBHOOK_HOST:-0.0.0.0}"

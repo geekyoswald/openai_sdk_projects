@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Local / macOS / laptop: venv + pip + run.py (no apt / no sudo).
-# chmod +x setup_and_run_local.sh && ./setup_and_run_local.sh
+# chmod +x setup_and_run_local.sh && ./setup_and_run_local.sh "Send an email to someone@example.com about ..."
 set -euo pipefail
 
 cd "$(dirname "$0")"
@@ -29,4 +29,4 @@ fi
 source .venv/bin/activate
 python -m pip install --upgrade pip
 pip install -r requirements.txt
-python run.py
+python run.py "$@"
